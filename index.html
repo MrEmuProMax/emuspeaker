@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>擴音機</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      background: #ffffff;
+      color: #374151;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", sans-serif;
+    }
+    .amp-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      padding: 16px;
+    }
+    .icon-btn {
+      width: 56px;
+      height: 56px;
+      border-radius: 50%;
+      border: 1px solid #e5e7eb;
+      background: #f9fafb;
+      color: #374151;
+      cursor: pointer;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      transition: background 0.2s, color 0.2s, border-color 0.2s, transform 0.12s;
+      padding: 0;
+    }
+    .icon-btn:hover { background: #f3f4f6; border-color: #d1d5db; }
+    .icon-btn:active { transform: scale(0.94); }
+    .icon-btn.running {
+      background: #ef4444;
+      border-color: #ef4444;
+      color: #ffffff;
+    }
+    .icon-btn:disabled { opacity: 0.6; cursor: wait; }
+    .icon-btn svg { width: 24px; height: 24px; }
+    .status { font-size: 12px; color: #9ca3af; user-select: none; }
+    .status.active { color: #ef4444; }
+    .vol-row { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+    .vol-row svg { width: 14px; height: 14px; color: #9ca3af; flex-shrink: 0; }
+    .vol-row input[type="range"] {
+      width: 100px;
+      height: 4px;
+      accent-color: #ef4444;
+      cursor: pointer;
+    }
+    .vol-text {
+      font-size: 11px;
+      color: #9ca3af;
+      width: 32px;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+    details.settings {
+      margin-top: 4px;
+      font-size: 12px;
+      color: #6b7280;
+      text-align: center;
+    }
+    details.settings summary {
+      cursor: pointer;
+      color: #9ca3af;
+      list-style: none;
+      user-select: none;
+      font-size: 11px;
+    }
+    details.settings summary::-webkit-details-marker { display: none; }
+    details.settings summary:hover { color: #4b5563; }
+    .panel {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border: 1px solid #f3f4f6;
+      border-radius: 10px;
+      background: #fafafa;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      text-align: left;
+      min-width: 210px;
+    }
+    .panel select {
+      width: 100%;
+      font-size: 12px;
+      padding: 4px 6px;
+      border: 1px solid #e5e7eb;
+      border-radius: 6px;
+      background: #fff;
+      color: #374151;
+    }
+    .panel label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      font-size: 12px;
+    }
+    .mini-btn {
+      font-size: 11px;
+      padding: 5px 8px;
+      border: 1px solid #e5e7eb;
+      border-radius: 6px;
+      background: #fff;
+      color: #374151;
+      cursor: pointer;
+    }
+    .mini-btn:hover { background: #f3f4f6; }
+    .error {
+      font-size: 12px;
+      color: #dc2626;
+      text-align: center;
+      max-width: 240px;
+      line-height: 1.4;
+    }
+    .error:empty { display: none; }
+  </style>
+</head>
+<body>
+  <div class="amp-wrap">
+    <button id="toggleBtn" class="icon-btn" title="開始擴音（空白鍵）" aria-label="開始擴音">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+        <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+        <line x1="12" x2="12" y1="19" y2="22"/>
+      </svg>
+    </button>
+
+    <div id="status" class="status">點擊 / 空白鍵</div>
+
+    <div class="vol-row" title="調整音量">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+        <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+      </svg>
+      <input id="volumeSlider" type="range" min="0" max="3" step="0.05" value="0.6" />
+      <span id="volText" class="vol-text">60%</span>
+    </div>
+
+    <details class="settings">
+      <summary>設定</summary>
+      <div class="panel">
+        <select id="micSelect" title="選擇麥克風">
+          <option value="">預設麥克風</option>
+        </select>
+        <label>
+          <input id="echoCancel" type="checkbox" checked />
+          <span>防嘯叫（回音消除＋降噪）</span>
+        </label>
+        <button id="testBtn" type="button" class="mini-btn">測試喇叭（播一聲嘟）</button>
+      </div>
+    </details>
+
+    <div id="errorMsg" class="error"></div>
+  </div>
+
+  <script>
+    const toggleBtn = document.getElementById('toggleBtn');
+    const statusEl = document.getElementById('status');
+    const volumeSlider = document.getElementById('volumeSlider');
+    const volText = document.getElementById('volText');
+    const micSelect = document.getElementById('micSelect');
+    const echoCancel = document.getElementById('echoCancel');
+    const testBtn = document.getElementById('testBtn');
+    const errorMsg = document.getElementById('errorMsg');
+
+    let isRunning = false;
+    let audioCtx = null;
+    let stream = null;
+    let sourceNode = null;
+    let highpass = null;
+    let lowpass = null;
+    let gainNode = null;
+    let compressor = null;
+    let analyser = null;
+    let animationId = null;
+
+    volumeSlider.addEventListener('input', () => {
+      const value = parseFloat(volumeSlider.value);
+      volText.textContent = `${Math.round(value * 100)}%`;
+      if (isRunning && gainNode && audioCtx) {
+        gainNode.gain.cancelScheduledValues(audioCtx.currentTime);
+        gainNode.gain.setValueAtTime(value, audioCtx.currentTime);
+      }
+    });
+
+    async function ensureAudioContext() {
+      if (!audioCtx || audioCtx.state === 'closed') {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new AudioContextClass();
+      }
+      if (audioCtx.state === 'suspended') {
+        await audioCtx.resume();
+      }
+    }
+
+    async function loadMicList() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const mics = devices.filter((d) => d.kind === 'audioinput');
+      const currentVal = micSelect.value;
+
+      micSelect.innerHTML = '<option value="">預設麥克風</option>';
+      mics.forEach((mic, idx) => {
+        const opt = document.createElement('option');
+        opt.value = mic.deviceId;
+        opt.textContent = mic.label || `麥克風 ${idx + 1}`;
+        micSelect.appendChild(opt);
+      });
+      if ([...micSelect.options].some((o) => o.value === currentVal)) {
+        micSelect.value = currentVal;
+      }
+    }
+
+    function releaseStream() {
+      if (sourceNode) {
+        try { sourceNode.disconnect(); } catch {}
+        sourceNode = null;
+      }
+      if (stream) {
+        stream.getTracks().forEach((t) => t.stop());
+        stream = null;
+      }
+    }
+
+    function ensureAudioGraph() {
+      if (gainNode) return;
+
+      // 人聲濾波：切掉低頻嗡聲與高頻刺耳嘯叫
+      highpass = audioCtx.createBiquadFilter();
+      highpass.type = 'highpass';
+      highpass.frequency.value = 130;
+
+      lowpass = audioCtx.createBiquadFilter();
+      lowpass.type = 'lowpass';
+      lowpass.frequency.value = 5000;
+
+      gainNode = audioCtx.createGain();
+      gainNode.gain.value = 0;
+
+      // 防爆音限制器：抑制突發尖叫與過大音量
+      compressor = audioCtx.createDynamicsCompressor();
+      compressor.threshold.value = -10;
+      compressor.knee.value = 6;
+      compressor.ratio.value = 12;
+      compressor.attack.value = 0.003;
+      compressor.release.value = 0.15;
+
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 256;
+
+      highpass.connect(lowpass);
+      lowpass.connect(gainNode);
+      gainNode.connect(compressor);
+      compressor.connect(audioCtx.destination);
+    }
+
+    async function setupStream() {
+      releaseStream();
+
+      const useEcho = echoCancel.checked;
+      const constraints = {
+        echoCancellation: useEcho,
+        noiseSuppression: useEcho,
+        autoGainControl: false
+      };
+      if (micSelect.value) {
+        constraints.deviceId = { exact: micSelect.value };
+      }
+
+      const newStream = await navigator.mediaDevices.getUserMedia({ audio: constraints });
+      stream = newStream;
+
+      stream.getAudioTracks().forEach((track) => {
+        track.addEventListener('ended', () => {
+          if (stream === newStream) {
+            releaseStream();
+            if (isRunning) pauseAmplifier();
+          }
+        });
+      });
+
+      ensureAudioGraph();
+
+      sourceNode = audioCtx.createMediaStreamSource(stream);
+      sourceNode.connect(analyser);
+      sourceNode.connect(highpass);
+
+      await loadMicList();
+    }
+
+    async function toggleAmplifier() {
+      if (isRunning) {
+        await pauseAmplifier();
+      } else {
+        await startAmplifier();
+      }
+    }
+
+    toggleBtn.addEventListener('click', toggleAmplifier);
+
+    document.addEventListener('keydown', (e) => {
+      if (e.code !== 'Space') return;
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+      if (e.target && e.target.tagName === 'SELECT') return;
+      e.preventDefault();
+      if (e.repeat || toggleBtn.disabled) return;
+      toggleAmplifier();
+    });
+
+    micSelect.addEventListener('change', async () => {
+      if (isRunning) {
+        try {
+          await setupStream();
+          gainNode.gain.setValueAtTime(parseFloat(volumeSlider.value), audioCtx.currentTime);
+        } catch (err) {
+          errorMsg.textContent = `切換麥克風失敗：${err.message}`;
+        }
+      } else {
+        releaseStream();
+      }
+    });
+
+    echoCancel.addEventListener('change', async () => {
+      if (isRunning) {
+        try {
+          await setupStream();
+          gainNode.gain.setValueAtTime(parseFloat(volumeSlider.value), audioCtx.currentTime);
+        } catch (err) {
+          errorMsg.textContent = `切換設定失敗：${err.message}`;
+        }
+      } else {
+        releaseStream();
+      }
+    });
+
+    testBtn.addEventListener('click', async () => {
+      errorMsg.textContent = '';
+      try {
+        await ensureAudioContext();
+        const osc = audioCtx.createOscillator();
+        const beepGain = audioCtx.createGain();
+        osc.frequency.value = 520;
+        beepGain.gain.value = 0.15;
+        osc.connect(beepGain);
+        beepGain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.25);
+        osc.onended = () => {
+          if (!isRunning && audioCtx && audioCtx.state === 'running') {
+            audioCtx.suspend();
+          }
+        };
+      } catch (err) {
+        errorMsg.textContent = `喇叭測試失敗：${err.message}`;
+      }
+    });
+
+    async function startAmplifier() {
+      errorMsg.textContent = '';
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        errorMsg.textContent = '請使用 HTTPS 網址或電腦版 Chrome / Edge 開啟';
+        return;
+      }
+
+      toggleBtn.disabled = true;
+
+      try {
+        await ensureAudioContext();
+
+        const hasLiveTrack = stream && stream.getAudioTracks().some((t) => t.readyState === 'live');
+        if (!hasLiveTrack) {
+          await setupStream();
+        }
+
+        stream.getAudioTracks().forEach((t) => (t.enabled = true));
+        gainNode.gain.cancelScheduledValues(audioCtx.currentTime);
+        gainNode.gain.setValueAtTime(parseFloat(volumeSlider.value), audioCtx.currentTime);
+
+        isRunning = true;
+        toggleBtn.classList.add('running');
+        toggleBtn.title = '暫停擴音（空白鍵）';
+        toggleBtn.setAttribute('aria-label', '暫停擴音');
+        statusEl.textContent = '擴音中';
+        statusEl.classList.add('active');
+
+        updatePulse();
+      } catch (err) {
+        if (err.name === 'NotAllowedError') {
+          errorMsg.textContent = '請允許麥克風權限';
+        } else if (err.name === 'NotFoundError') {
+          errorMsg.textContent = '找不到麥克風';
+        } else {
+          errorMsg.textContent = `啟動失敗：${err.message}`;
+        }
+      } finally {
+        toggleBtn.disabled = false;
+      }
+    }
+
+    async function pauseAmplifier() {
+      isRunning = false;
+
+      if (animationId) {
+        cancelAnimationFrame(animationId);
+        animationId = null;
+      }
+      if (gainNode && audioCtx) {
+        gainNode.gain.cancelScheduledValues(audioCtx.currentTime);
+        gainNode.gain.setValueAtTime(0, audioCtx.currentTime);
+      }
+      if (stream) {
+        stream.getAudioTracks().forEach((t) => (t.enabled = false));
+      }
+      if (audioCtx && audioCtx.state === 'running') {
+        await audioCtx.suspend();
+      }
+
+      toggleBtn.style.boxShadow = '';
+      toggleBtn.classList.remove('running');
+      toggleBtn.title = '開始擴音（空白鍵）';
+      toggleBtn.setAttribute('aria-label', '開始擴音');
+      statusEl.textContent = '已暫停';
+      statusEl.classList.remove('active');
+    }
+
+    function updatePulse() {
+      if (!analyser || !isRunning) return;
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      analyser.getByteTimeDomainData(data);
+
+      let sum = 0;
+      for (let i = 0; i < data.length; i++) {
+        const v = (data[i] - 128) / 128;
+        sum += v * v;
+      }
+      const rms = Math.sqrt(sum / data.length);
+      const spread = Math.min(20, rms * 140);
+      toggleBtn.style.boxShadow = `0 0 0 ${spread.toFixed(1)}px rgba(239, 68, 68, 0.25)`;
+
+      animationId = requestAnimationFrame(updatePulse);
+    }
+  </script>
+</body>
+</html>
