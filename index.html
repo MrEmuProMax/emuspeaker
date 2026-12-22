@@ -48,6 +48,7 @@
     .icon-btn svg { width: 24px; height: 24px; }
     .status { font-size: 12px; color: #9ca3af; user-select: none; }
     .status.active { color: #ef4444; }
+    .status.waiting { color: #f87171; }
     .vol-row { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
     .vol-row svg { width: 14px; height: 14px; color: #9ca3af; flex-shrink: 0; }
     .vol-row input[type="range"] {
@@ -59,7 +60,7 @@
     .vol-text {
       font-size: 11px;
       color: #9ca3af;
-      width: 32px;
+      width: 34px;
       text-align: right;
       font-variant-numeric: tabular-nums;
     }
@@ -86,9 +87,9 @@
       background: #fafafa;
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 9px;
       text-align: left;
-      min-width: 210px;
+      min-width: 240px;
     }
     .panel select {
       width: 100%;
@@ -99,12 +100,29 @@
       background: #fff;
       color: #374151;
     }
-    .panel label {
+    .panel label.check-row {
       display: flex;
       align-items: center;
       gap: 6px;
       cursor: pointer;
       font-size: 12px;
+    }
+    .slider-group {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 12px;
+    }
+    .slider-head {
+      display: flex;
+      justify-content: space-between;
+      color: #6b7280;
+    }
+    .slider-group input[type="range"] {
+      width: 100%;
+      height: 4px;
+      accent-color: #ef4444;
+      cursor: pointer;
     }
     .mini-btn {
       font-size: 11px;
@@ -116,11 +134,18 @@
       cursor: pointer;
     }
     .mini-btn:hover { background: #f3f4f6; }
+    .diag {
+      font-size: 10px;
+      color: #9ca3af;
+      line-height: 1.4;
+      border-top: 1px solid #eceef1;
+      padding-top: 6px;
+    }
     .error {
       font-size: 12px;
       color: #dc2626;
       text-align: center;
-      max-width: 240px;
+      max-width: 250px;
       line-height: 1.4;
     }
     .error:empty { display: none; }
@@ -143,8 +168,8 @@
         <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
         <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
       </svg>
-      <input id="volumeSlider" type="range" min="0" max="3" step="0.05" value="0.6" />
-      <span id="volText" class="vol-text">60%</span>
+      <input id="volumeSlider" type="range" min="0" max="3" step="0.05" value="0.55" />
+      <span id="volText" class="vol-text">55%</span>
     </div>
 
     <details class="settings">
@@ -153,11 +178,30 @@
         <select id="micSelect" title="選擇麥克風">
           <option value="">預設麥克風</option>
         </select>
-        <label>
+
+        <label class="check-row">
           <input id="echoCancel" type="checkbox" checked />
-          <span>防嘯叫（回音消除＋降噪）</span>
+          <span>回音消除（系統參考＋WebRTC迴路）</span>
         </label>
+
+        <div class="slider-group">
+          <div class="slider-head">
+            <span>輸出比對抵消強度</span>
+            <span id="echoRatioText">45%</span>
+          </div>
+          <input id="echoRatioSlider" type="range" min="0" max="1.2" step="0.05" value="0.45" />
+        </div>
+
+        <div class="slider-group">
+          <div class="slider-head">
+            <span>基礎收音門檻</span>
+            <span id="gateText">2.5%</span>
+          </div>
+          <input id="gateSlider" type="range" min="0" max="0.15" step="0.005" value="0.025" />
+        </div>
+
         <button id="testBtn" type="button" class="mini-btn">測試喇叭（播一聲嘟）</button>
+        <div id="diagEl" class="diag">回音抵消引擎：待啟動</div>
       </div>
     </details>
 
@@ -171,10 +215,24 @@
     const volText = document.getElementById('volText');
     const micSelect = document.getElementById('micSelect');
     const echoCancel = document.getElementById('echoCancel');
+    const echoRatioSlider = document.getElementById('echoRatioSlider');
+    const echoRatioText = document.getElementById('echoRatioText');
+    const gateSlider = document.getElementById('gateSlider');
+    const gateText = document.getElementById('gateText');
     const testBtn = document.getElementById('testBtn');
+    const diagEl = document.getElementById('diagEl');
     const errorMsg = document.getElementById('errorMsg');
 
     let isRunning = false;
+    let gateOpen = false;
+    let lastVoiceTime = 0;
+    let loopTimer = null;
+
+    // 儲存過去 0.9 秒（45 格 × 20ms）的輸出音量，用來偵測與切斷重複回音
+    const OUT_HISTORY_LEN = 45;
+    const outHistory = new Float32Array(OUT_HISTORY_LEN);
+    let outWriteIdx = 0;
+
     let audioCtx = null;
     let stream = null;
     let sourceNode = null;
@@ -182,22 +240,45 @@
     let lowpass = null;
     let gainNode = null;
     let compressor = null;
-    let analyser = null;
-    let animationId = null;
+    let micAnalyser = null;
+    let outAnalyser = null;
+    let destNode = null;
+    let micData = null;
+    let outData = null;
+
+    // WebRTC 本機迴路（讓瀏覽器內建 AEC3 真的把擴音輸出當參考訊號扣掉）
+    let pc1 = null;
+    let pc2 = null;
+    let outputAudioEl = null;
+    let usingLoopback = false;
+    let activeAecMode = '未啟動';
 
     volumeSlider.addEventListener('input', () => {
       const value = parseFloat(volumeSlider.value);
       volText.textContent = `${Math.round(value * 100)}%`;
-      if (isRunning && gainNode && audioCtx) {
-        gainNode.gain.cancelScheduledValues(audioCtx.currentTime);
-        gainNode.gain.setValueAtTime(value, audioCtx.currentTime);
+      if (isRunning && gateOpen && gainNode && audioCtx) {
+        gainNode.gain.setTargetAtTime(value, audioCtx.currentTime, 0.01);
       }
+    });
+
+    echoRatioSlider.addEventListener('input', () => {
+      const val = parseFloat(echoRatioSlider.value);
+      echoRatioText.textContent = val === 0 ? '關' : `${Math.round(val * 100)}%`;
+    });
+
+    gateSlider.addEventListener('input', () => {
+      const val = parseFloat(gateSlider.value);
+      gateText.textContent = val === 0 ? '關' : `${(val * 100).toFixed(val * 100 % 1 === 0 ? 0 : 1)}%`;
     });
 
     async function ensureAudioContext() {
       if (!audioCtx || audioCtx.state === 'closed') {
         const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-        audioCtx = new AudioContextClass();
+        try {
+          audioCtx = new AudioContextClass({ latencyHint: 'interactive' });
+        } catch {
+          audioCtx = new AudioContextClass();
+        }
       }
       if (audioCtx.state === 'suspended') {
         await audioCtx.resume();
@@ -233,52 +314,172 @@
       }
     }
 
+    function closeLoopback() {
+      if (pc1) { try { pc1.close(); } catch {} pc1 = null; }
+      if (pc2) { try { pc2.close(); } catch {} pc2 = null; }
+      if (outputAudioEl) {
+        outputAudioEl.pause();
+        outputAudioEl.srcObject = null;
+      }
+      usingLoopback = false;
+    }
+
+    async function setupLoopbackOutput() {
+      closeLoopback();
+
+      if (!window.RTCPeerConnection) {
+        throw new Error('不支援 RTCPeerConnection');
+      }
+
+      if (!destNode) {
+        destNode = audioCtx.createMediaStreamDestination();
+      }
+
+      pc1 = new RTCPeerConnection();
+      pc2 = new RTCPeerConnection();
+
+      pc1.onicecandidate = (e) => {
+        if (e.candidate && pc2) pc2.addIceCandidate(e.candidate).catch(() => {});
+      };
+      pc2.onicecandidate = (e) => {
+        if (e.candidate && pc1) pc1.addIceCandidate(e.candidate).catch(() => {});
+      };
+
+      const remotePromise = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('迴路建立逾時')), 3500);
+        pc2.ontrack = (e) => {
+          clearTimeout(timer);
+          resolve(e.streams[0] || new MediaStream([e.track]));
+        };
+      });
+
+      destNode.stream.getTracks().forEach((t) => pc1.addTrack(t, destNode.stream));
+
+      const offer = await pc1.createOffer();
+      await pc1.setLocalDescription(offer);
+      await pc2.setRemoteDescription(offer);
+
+      const answer = await pc2.createAnswer();
+      await pc2.setLocalDescription(answer);
+      await pc1.setRemoteDescription(answer);
+
+      const remoteStream = await remotePromise;
+
+      if (!outputAudioEl) {
+        outputAudioEl = document.createElement('audio');
+        outputAudioEl.autoplay = true;
+        outputAudioEl.playsInline = true;
+        document.body.appendChild(outputAudioEl);
+      }
+      outputAudioEl.srcObject = remoteStream;
+      outputAudioEl.muted = false;
+      await outputAudioEl.play();
+      usingLoopback = true;
+    }
+
     function ensureAudioGraph() {
       if (gainNode) return;
 
-      // 人聲濾波：切掉低頻嗡聲與高頻刺耳嘯叫
       highpass = audioCtx.createBiquadFilter();
       highpass.type = 'highpass';
-      highpass.frequency.value = 130;
+      highpass.frequency.value = 140;
 
       lowpass = audioCtx.createBiquadFilter();
       lowpass.type = 'lowpass';
-      lowpass.frequency.value = 5000;
+      lowpass.frequency.value = 4600;
 
       gainNode = audioCtx.createGain();
       gainNode.gain.value = 0;
 
-      // 防爆音限制器：抑制突發尖叫與過大音量
       compressor = audioCtx.createDynamicsCompressor();
-      compressor.threshold.value = -10;
-      compressor.knee.value = 6;
-      compressor.ratio.value = 12;
+      compressor.threshold.value = -6;
+      compressor.knee.value = 4;
+      compressor.ratio.value = 6;
       compressor.attack.value = 0.003;
-      compressor.release.value = 0.15;
+      compressor.release.value = 0.12;
 
-      analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 256;
+      micAnalyser = audioCtx.createAnalyser();
+      micAnalyser.fftSize = 256;
+      micData = new Uint8Array(micAnalyser.frequencyBinCount);
+
+      outAnalyser = audioCtx.createAnalyser();
+      outAnalyser.fftSize = 256;
+      outData = new Uint8Array(outAnalyser.frequencyBinCount);
 
       highpass.connect(lowpass);
       lowpass.connect(gainNode);
       gainNode.connect(compressor);
-      compressor.connect(audioCtx.destination);
+      compressor.connect(outAnalyser);
+    }
+
+    async function ensureOutputRoute(wantLoopback) {
+      if (!outAnalyser) return;
+
+      try { outAnalyser.disconnect(); } catch {}
+
+      if (wantLoopback) {
+        try {
+          if (!usingLoopback) {
+            await setupLoopbackOutput();
+          }
+          outAnalyser.connect(destNode);
+          if (outputAudioEl) {
+            outputAudioEl.muted = false;
+            outputAudioEl.play().catch(() => {});
+          }
+          diagEl.textContent = `回音抵消：${activeAecMode} ＋ WebRTC 參考迴路`;
+          return;
+        } catch {
+          closeLoopback();
+        }
+      } else {
+        closeLoopback();
+      }
+
+      outAnalyser.connect(audioCtx.destination);
+      diagEl.textContent = `回音抵消：${activeAecMode}（直出模式）`;
+    }
+
+    async function acquireMicStream(useEcho) {
+      const base = {
+        noiseSuppression: useEcho,
+        autoGainControl: false
+      };
+      if (micSelect.value) {
+        base.deviceId = { exact: micSelect.value };
+      }
+
+      if (!useEcho) {
+        const s = await navigator.mediaDevices.getUserMedia({
+          audio: { ...base, echoCancellation: false }
+        });
+        activeAecMode = '已關閉';
+        return s;
+      }
+
+      // Chrome/Edge 141+ 支援 echoCancellation: 'all'（抵消所有系統播放音）
+      try {
+        const s = await navigator.mediaDevices.getUserMedia({
+          audio: { ...base, echoCancellation: 'all' }
+        });
+        const actual = s.getAudioTracks()[0]?.getSettings?.().echoCancellation;
+        activeAecMode = actual === 'all' ? '系統全部(all)' : `標準(${actual ?? 'true'})`;
+        return s;
+      } catch (err) {
+        if (err.name === 'NotAllowedError' || err.name === 'NotFoundError') throw err;
+        const s = await navigator.mediaDevices.getUserMedia({
+          audio: { ...base, echoCancellation: true }
+        });
+        activeAecMode = '標準(true)';
+        return s;
+      }
     }
 
     async function setupStream() {
       releaseStream();
 
       const useEcho = echoCancel.checked;
-      const constraints = {
-        echoCancellation: useEcho,
-        noiseSuppression: useEcho,
-        autoGainControl: false
-      };
-      if (micSelect.value) {
-        constraints.deviceId = { exact: micSelect.value };
-      }
-
-      const newStream = await navigator.mediaDevices.getUserMedia({ audio: constraints });
+      const newStream = await acquireMicStream(useEcho);
       stream = newStream;
 
       stream.getAudioTracks().forEach((track) => {
@@ -291,9 +492,10 @@
       });
 
       ensureAudioGraph();
+      await ensureOutputRoute(useEcho);
 
       sourceNode = audioCtx.createMediaStreamSource(stream);
-      sourceNode.connect(analyser);
+      sourceNode.connect(micAnalyser);
       sourceNode.connect(highpass);
 
       await loadMicList();
@@ -322,7 +524,7 @@
       if (isRunning) {
         try {
           await setupStream();
-          gainNode.gain.setValueAtTime(parseFloat(volumeSlider.value), audioCtx.currentTime);
+          outHistory.fill(0);
         } catch (err) {
           errorMsg.textContent = `切換麥克風失敗：${err.message}`;
         }
@@ -335,12 +537,13 @@
       if (isRunning) {
         try {
           await setupStream();
-          gainNode.gain.setValueAtTime(parseFloat(volumeSlider.value), audioCtx.currentTime);
+          outHistory.fill(0);
         } catch (err) {
           errorMsg.textContent = `切換設定失敗：${err.message}`;
         }
       } else {
         releaseStream();
+        closeLoopback();
       }
     });
 
@@ -382,20 +585,25 @@
         const hasLiveTrack = stream && stream.getAudioTracks().some((t) => t.readyState === 'live');
         if (!hasLiveTrack) {
           await setupStream();
+        } else {
+          await ensureOutputRoute(echoCancel.checked);
         }
 
         stream.getAudioTracks().forEach((t) => (t.enabled = true));
-        gainNode.gain.cancelScheduledValues(audioCtx.currentTime);
-        gainNode.gain.setValueAtTime(parseFloat(volumeSlider.value), audioCtx.currentTime);
+        outHistory.fill(0);
+        outWriteIdx = 0;
 
         isRunning = true;
+        gateOpen = false;
+        lastVoiceTime = 0;
+
         toggleBtn.classList.add('running');
         toggleBtn.title = '暫停擴音（空白鍵）';
         toggleBtn.setAttribute('aria-label', '暫停擴音');
-        statusEl.textContent = '擴音中';
-        statusEl.classList.add('active');
 
-        updatePulse();
+        if (loopTimer) clearInterval(loopTimer);
+        loopTimer = setInterval(updateAudioLoop, 20);
+        updateAudioLoop();
       } catch (err) {
         if (err.name === 'NotAllowedError') {
           errorMsg.textContent = '請允許麥克風權限';
@@ -411,18 +619,23 @@
 
     async function pauseAmplifier() {
       isRunning = false;
+      gateOpen = false;
 
-      if (animationId) {
-        cancelAnimationFrame(animationId);
-        animationId = null;
+      if (loopTimer) {
+        clearInterval(loopTimer);
+        loopTimer = null;
       }
       if (gainNode && audioCtx) {
         gainNode.gain.cancelScheduledValues(audioCtx.currentTime);
         gainNode.gain.setValueAtTime(0, audioCtx.currentTime);
       }
+      if (outputAudioEl) {
+        outputAudioEl.muted = true;
+      }
       if (stream) {
         stream.getAudioTracks().forEach((t) => (t.enabled = false));
       }
+      outHistory.fill(0);
       if (audioCtx && audioCtx.state === 'running') {
         await audioCtx.suspend();
       }
@@ -432,24 +645,68 @@
       toggleBtn.title = '開始擴音（空白鍵）';
       toggleBtn.setAttribute('aria-label', '開始擴音');
       statusEl.textContent = '已暫停';
-      statusEl.classList.remove('active');
+      statusEl.classList.remove('active', 'waiting');
     }
 
-    function updatePulse() {
-      if (!analyser || !isRunning) return;
-      const data = new Uint8Array(analyser.frequencyBinCount);
-      analyser.getByteTimeDomainData(data);
-
+    function calcRms(analyser, buf) {
+      analyser.getByteTimeDomainData(buf);
       let sum = 0;
-      for (let i = 0; i < data.length; i++) {
-        const v = (data[i] - 128) / 128;
+      for (let i = 0; i < buf.length; i++) {
+        const v = (buf[i] - 128) / 128;
         sum += v * v;
       }
-      const rms = Math.sqrt(sum / data.length);
-      const spread = Math.min(20, rms * 140);
-      toggleBtn.style.boxShadow = `0 0 0 ${spread.toFixed(1)}px rgba(239, 68, 68, 0.25)`;
+      return Math.sqrt(sum / buf.length);
+    }
 
-      animationId = requestAnimationFrame(updatePulse);
+    function updateAudioLoop() {
+      if (!micAnalyser || !outAnalyser || !gainNode || !audioCtx || !isRunning) return;
+
+      const micRms = calcRms(micAnalyser, micData);
+      const outRms = calcRms(outAnalyser, outData);
+
+      // 儲存這 20ms 實際送到喇叭的音量
+      outHistory[outWriteIdx] = outRms;
+      outWriteIdx = (outWriteIdx + 1) % OUT_HISTORY_LEN;
+
+      // 找出 40ms～900ms 之前播放過的最大音量（跳過當下 2 格避免卡到自己開頭）
+      let maxRecentOut = 0;
+      for (let offset = 3; offset < OUT_HISTORY_LEN; offset++) {
+        const idx = (outWriteIdx - offset + OUT_HISTORY_LEN) % OUT_HISTORY_LEN;
+        if (outHistory[idx] > maxRecentOut) {
+          maxRecentOut = outHistory[idx];
+        }
+      }
+
+      const baseThreshold = parseFloat(gateSlider.value);
+      const echoRatio = parseFloat(echoRatioSlider.value);
+      // 動態提高門檻：把剛播出後又漏回麥克風的重複殘音抵消掉
+      const dynamicThresh = Math.max(baseThreshold, Math.min(0.22, maxRecentOut * echoRatio));
+
+      const nowMs = performance.now();
+      if (baseThreshold === 0 && echoRatio === 0) {
+        gateOpen = true;
+      } else if (micRms >= dynamicThresh) {
+        lastVoiceTime = nowMs;
+        gateOpen = true;
+      } else if (nowMs - lastVoiceTime > 120) {
+        gateOpen = false;
+      }
+
+      const targetGain = gateOpen ? parseFloat(volumeSlider.value) : 0;
+      gainNode.gain.setTargetAtTime(targetGain, audioCtx.currentTime, gateOpen ? 0.006 : 0.03);
+
+      const spread = Math.min(20, micRms * 140);
+      toggleBtn.style.boxShadow = `0 0 0 ${spread.toFixed(1)}px rgba(239, 68, 68, ${gateOpen ? '0.28' : '0.10'})`;
+
+      if (gateOpen) {
+        statusEl.textContent = '擴音中';
+        statusEl.classList.add('active');
+        statusEl.classList.remove('waiting');
+      } else {
+        statusEl.textContent = '抵消待命';
+        statusEl.classList.add('waiting');
+        statusEl.classList.remove('active');
+      }
     }
   </script>
 </body>
