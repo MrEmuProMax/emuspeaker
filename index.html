@@ -180,7 +180,7 @@
         </select>
 
         <label class="check-row">
-          <input id="echoCancel" type="checkbox" checked />
+          <input id="echoCancel" type="checkbox" />
           <span>回音消除（系統參考＋WebRTC迴路）</span>
         </label>
 
@@ -201,7 +201,7 @@
         </div>
 
         <button id="testBtn" type="button" class="mini-btn">測試喇叭（播一聲嘟）</button>
-        <div id="diagEl" class="diag">回音抵消引擎：待啟動</div>
+        <div id="diagEl" class="diag">回音抵消：已關閉（預設）</div>
       </div>
     </details>
 
@@ -246,12 +246,11 @@
     let micData = null;
     let outData = null;
 
-    // WebRTC 本機迴路（讓瀏覽器內建 AEC3 真的把擴音輸出當參考訊號扣掉）
     let pc1 = null;
     let pc2 = null;
     let outputAudioEl = null;
     let usingLoopback = false;
-    let activeAecMode = '未啟動';
+    let activeAecMode = '已關閉';
 
     volumeSlider.addEventListener('input', () => {
       const value = parseFloat(volumeSlider.value);
@@ -457,7 +456,6 @@
         return s;
       }
 
-      // Chrome/Edge 141+ 支援 echoCancellation: 'all'（抵消所有系統播放音）
       try {
         const s = await navigator.mediaDevices.getUserMedia({
           audio: { ...base, echoCancellation: 'all' }
@@ -664,11 +662,9 @@
       const micRms = calcRms(micAnalyser, micData);
       const outRms = calcRms(outAnalyser, outData);
 
-      // 儲存這 20ms 實際送到喇叭的音量
       outHistory[outWriteIdx] = outRms;
       outWriteIdx = (outWriteIdx + 1) % OUT_HISTORY_LEN;
 
-      // 找出 40ms～900ms 之前播放過的最大音量（跳過當下 2 格避免卡到自己開頭）
       let maxRecentOut = 0;
       for (let offset = 3; offset < OUT_HISTORY_LEN; offset++) {
         const idx = (outWriteIdx - offset + OUT_HISTORY_LEN) % OUT_HISTORY_LEN;
@@ -679,7 +675,6 @@
 
       const baseThreshold = parseFloat(gateSlider.value);
       const echoRatio = parseFloat(echoRatioSlider.value);
-      // 動態提高門檻：把剛播出後又漏回麥克風的重複殘音抵消掉
       const dynamicThresh = Math.max(baseThreshold, Math.min(0.22, maxRecentOut * echoRatio));
 
       const nowMs = performance.now();
